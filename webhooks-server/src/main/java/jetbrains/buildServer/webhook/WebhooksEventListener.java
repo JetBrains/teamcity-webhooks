@@ -3,7 +3,6 @@ package jetbrains.buildServer.webhook;
 import com.intellij.openapi.diagnostic.Logger;
 import jetbrains.buildServer.http.SimpleCredentials;
 import jetbrains.buildServer.serverSide.IOGuard;
-import jetbrains.buildServer.serverSide.ProjectManager;
 import jetbrains.buildServer.serverSide.ProjectNotFoundException;
 import jetbrains.buildServer.serverSide.SBuildServer;
 import jetbrains.buildServer.serverSide.impl.ProjectEx;
@@ -56,11 +55,12 @@ public class WebhooksEventListener implements AsyncEventListener {
     public void handle(AsyncEvent event) {
         final String projectKey = event.getProjectId() != null ? event.getProjectId() : "<Root Project>";
         try {
-            ProjectEx project = getRelatedProject(event);
+            ProjectEx project = (ProjectEx)WebhookProjectResolver.getEventProject(buildServer.getProjectManager(), event);
             if (isWebhooksEnabled(project, event.getEventType())) {
                 String webhooksUrl = getWebhooksUrl(project);
                 if (jsonProducer.support(event)) {
-                    String eventData = jsonProducer.getJson(event, getResponseFields(project, event.getEventType()));
+                    String eventData = jsonProducer.getJson(WebhookProjectResolver.getConfigurationProject(project),
+                            event, getResponseFields(project, event.getEventType()));
                     sendWithRetry(webhooksUrl, getWebhooksCredential(project), eventData, getRetryCount(project));
                     lastErrorCodeMap.remove(projectKey);
                 } else {
@@ -87,14 +87,6 @@ public class WebhooksEventListener implements AsyncEventListener {
         return defaultRetryCount;
     }
 
-    private ProjectEx getRelatedProject(AsyncEvent event) throws ProjectNotFoundException {
-        ProjectManager myProjectManager = buildServer.getProjectManager();
-
-        return event.getProjectId() == null
-                ? (ProjectEx) myProjectManager.getRootProject()
-                : (ProjectEx) myProjectManager.findProjectById(event.getProjectId());
-    }
-
     private boolean isWebhooksEnabled(ProjectEx project, String eventType) {
         if (project.getBooleanInternalParameter("teamcity.internal.webhooks.enable")) {
             String eventsParameter = project.getInternalParameterValue("teamcity.internal.webhooks.events", "");
@@ -111,7 +103,7 @@ public class WebhooksEventListener implements AsyncEventListener {
     }
 
     private String getWebhooksUrl(ProjectEx project) {
-        final String urlParameter = project.getInternalParameterValue("teamcity.internal.webhooks.url", "");
+        final String urlParameter = project.getInternalParameterValue(WebhookProjectResolver.WEBHOOK_URL_PARAMETER, "");
         if (urlParameter.isEmpty())
             throw new WebhookSendException("WEBHOOKS_URL_IS_NOT_DEFINED", "Webhooks url is not defined for project " + project.getName());
         return urlParameter;

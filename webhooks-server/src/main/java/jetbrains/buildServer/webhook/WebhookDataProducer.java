@@ -1,5 +1,6 @@
 package jetbrains.buildServer.webhook;
 
+import jetbrains.buildServer.serverSide.SProject;
 import jetbrains.buildServer.webhook.async.events.AsyncEvent;
 
 /**
@@ -9,12 +10,21 @@ import jetbrains.buildServer.webhook.async.events.AsyncEvent;
 public interface WebhookDataProducer {
 
     /**
-     * Generate payload for {@param event} includes fields describing in {@param fields}
+     * Generates a custom payload without project context.
+     * @deprecated Implement the overload accepting a project when payload generation needs permission checks.
+     */
+    @Deprecated
+    String getJson(AsyncEvent event, String fields);
+
+    /**
+     * Generates the event payload within the webhook project's permissions.
+     * @param project nearest project defining the webhook URL; the root project for a server-wide URL or agent events
      * @param event event triggered webhook sending
      * @param fields list of required fields in webhook
-     * @return
      */
-    String getJson(AsyncEvent event, String fields);
+    default String getJson(SProject project, AsyncEvent event, String fields) {
+        return getJson(event, fields);
+    }
 
     /**
      * @return true if webhook payload can be generate for {@param event},

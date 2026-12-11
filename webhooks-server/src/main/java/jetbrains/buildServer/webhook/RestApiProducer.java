@@ -1,5 +1,11 @@
 package jetbrains.buildServer.webhook;
 
+import jetbrains.buildServer.serverSide.ProjectManager;
+import jetbrains.buildServer.serverSide.SProject;
+import jetbrains.buildServer.serverSide.TeamCityProperties;
+import jetbrains.buildServer.serverSide.auth.Role;
+import jetbrains.buildServer.serverSide.auth.RolesManager;
+import jetbrains.buildServer.users.SUser;
 import jetbrains.buildServer.web.impl.RestApiFacade;
 import jetbrains.buildServer.webhook.async.events.AsyncEvent;
 import org.springframework.stereotype.Component;
@@ -8,6 +14,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static java.lang.String.format;
+import static java.util.Collections.emptyMap;
 import static jetbrains.buildServer.webhook.WebhooksManager.EventNames.*;
 import static jetbrains.buildServer.webhook.WebhooksManager.EventNames.BUILD_INTERRUPTED;
 
@@ -43,17 +50,40 @@ public class RestApiProducer implements WebhookDataProducer {
     }
 
     private final RestApiFacade restApiFacade;
+    private final RolesManager rolesManager;
+    private final ProjectManager projectManager;
 
-    public RestApiProducer(RestApiFacade restApiFacade) {
+    public RestApiProducer(RestApiFacade restApiFacade, RolesManager rolesManager, ProjectManager projectManager) {
         this.restApiFacade = restApiFacade;
+        this.rolesManager = rolesManager;
+        this.projectManager = projectManager;
+    }
+
+    @Deprecated
+    @Override
+    public String getJson(AsyncEvent event, String fields) {
+        return getJson(null, event, fields);
     }
 
     @Override
-    public String getJson(AsyncEvent event, String fields) {
+    public String getJson(SProject project, AsyncEvent event, String fields) {
         EventType eventType = EventType.getEventType(event.getEventType());
         String objectRestUrl = eventType.getRestApiUrl() + event.getObjectId();
         try {
-            return format("{ \"eventType\" : \"%s\", \"payload\" : %s }", event.getEventType(), restApiFacade.getJson(objectRestUrl, fields));
+            String payload;
+            if (TeamCityProperties.getBoolean("teamcity.internal.webhooks.useSuperUser")) {
+                payload = restApiFacade.getJson(objectRestUrl, fields);
+            } else {
+                Role projectAdmin = rolesManager.findRoleById("PROJECT_ADMIN");
+                if (projectAdmin == null) {
+                    throw new IllegalStateException("Cannot generate webhook payload: PROJECT_ADMIN role is missing");
+                }
+                SProject webhookProject = project != null ? project : WebhookProjectResolver.getConfigurationProject(
+                        WebhookProjectResolver.getEventProject(projectManager, event));
+                SUser user = new WebhookUser(webhookProject, projectAdmin, eventType == EventType.AGENT);
+                payload = restApiFacade.getJson(user, objectRestUrl, fields, emptyMap());
+            }
+            return format("{ \"eventType\" : \"%s\", \"payload\" : %s }", event.getEventType(), payload);
         } catch (RestApiFacade.InternalRestApiCallException e) {
             throw new RuntimeException(e);
         }
